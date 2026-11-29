@@ -44,6 +44,7 @@ export type SessionsResolveParams = SchemaType<"SessionsResolveParams">;
 export type SessionsPatchParams = SchemaType<"SessionsPatchParams">;
 export type SessionsResetParams = SchemaType<"SessionsResetParams">;
 export type SessionsStopParams = SchemaType<"SessionsStopParams">;
+export type SessionsStatusParams = SchemaType<"SessionsStatusParams">;
 export type SessionsDeleteParams = SchemaType<"SessionsDeleteParams">;
 export type SessionsCompactParams = SchemaType<"SessionsCompactParams">;
 export type SessionsUsageParams = SchemaType<"SessionsUsageParams">;

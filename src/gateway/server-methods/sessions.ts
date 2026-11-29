@@ -28,6 +28,7 @@ import {
   validateSessionsPreviewParams,
   validateSessionsResetParams,
   validateSessionsResolveParams,
+  validateSessionsStatusParams,
   validateSessionsStopParams,
 } from "../protocol/index.js";
 import {
@@ -37,6 +38,7 @@ import {
   ensureSessionRuntimeCleanup,
   performGatewaySessionReset,
 } from "../session-reset-service.js";
+import { getSessionStatus } from "../session-runtime.js";
 import {
   archiveFileOnDisk,
   listSessionsFromStore,
@@ -321,6 +323,28 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       return;
     }
     respond(true, { ok: true, key: target.canonicalKey }, undefined);
+  },
+  // Whether anything is still running for a session: the session, its subagents and their processes, found
+  // as sessions.stop finds them. Reads only; stops and kills nothing.
+  "sessions.status": ({ params, respond }) => {
+    if (!assertValidParams(params, validateSessionsStatusParams, "sessions.status", respond)) {
+      return;
+    }
+    const key = requireSessionKey(params.key, respond);
+    if (!key) {
+      return;
+    }
+    const { cfg, target } = resolveGatewaySessionTargetFromKey(key);
+    const { entry } = loadSessionEntry(key);
+    respond(
+      true,
+      {
+        ok: true,
+        key: target.canonicalKey,
+        ...getSessionStatus({ cfg, target, sessionId: entry?.sessionId }),
+      },
+      undefined,
+    );
   },
   "sessions.delete": async ({ params, respond, client, isWebchatConnect }) => {
     if (!assertValidParams(params, validateSessionsDeleteParams, "sessions.delete", respond)) {

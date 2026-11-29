@@ -9,6 +9,7 @@ import {
   getAbortMemorySizeForTest,
   isAbortRequestText,
   isAbortTrigger,
+  listSubagentRunsUnder,
   resetAbortMemoryForTest,
   resolveAbortCutoffFromContext,
   resolveSessionEntryForKey,
@@ -40,6 +41,8 @@ const subagentRegistryMocks = vi.hoisted(() => ({
 
 vi.mock("../../agents/subagent-registry.js", () => ({
   listSubagentRunsForRequester: subagentRegistryMocks.listSubagentRunsForRequester,
+  // abort.ts lists a session's subagents by controller.
+  listSubagentRunsForController: subagentRegistryMocks.listSubagentRunsForRequester,
   markSubagentRunTerminated: subagentRegistryMocks.markSubagentRunTerminated,
 }));
 
@@ -667,5 +670,42 @@ describe("abort detection", () => {
     expect(subagentRegistryMocks.markSubagentRunTerminated).toHaveBeenCalledWith(
       expect.objectContaining({ runId: "run-2", childSessionKey: depth2Key }),
     );
+  });
+
+  it("listSubagentRunsUnder lists children before their own children, once each, and stops nothing", async () => {
+    subagentRegistryMocks.listSubagentRunsForRequester.mockClear();
+    subagentRegistryMocks.markSubagentRunTerminated.mockClear();
+    const sessionKey = "telegram:parent";
+    const childA = "agent:main:subagent:a";
+    const childB = "agent:main:subagent:b";
+    const grandchild = "agent:main:subagent:a:subagent:g";
+    const { cfg } = await createAbortConfig({
+      sessionIdsByKey: { [sessionKey]: "session-parent" },
+    });
+    const run = (runId: string, childSessionKey: string, requesterSessionKey: string) => ({
+      runId,
+      childSessionKey,
+      requesterSessionKey,
+      requesterDisplayKey: requesterSessionKey,
+      task: runId,
+      cleanup: "keep" as const,
+      createdAt: Date.now(),
+    });
+    // main -> a, a again (a duplicate record), b; a -> g; g -> none; b -> none
+    subagentRegistryMocks.listSubagentRunsForRequester
+      .mockReturnValueOnce([
+        run("run-a", childA, sessionKey),
+        run("run-a-again", childA, sessionKey),
+        run("run-b", childB, sessionKey),
+      ])
+      .mockReturnValueOnce([run("run-g", grandchild, childA)])
+      .mockReturnValueOnce([])
+      .mockReturnValueOnce([]);
+
+    const runs = listSubagentRunsUnder(cfg, sessionKey);
+
+    expect(runs.map((found) => found.runId)).toEqual(["run-a", "run-g", "run-b"]);
+    expect(subagentRegistryMocks.markSubagentRunTerminated).not.toHaveBeenCalled();
+    expect(listSubagentRunsUnder(cfg, undefined)).toEqual([]);
   });
 });

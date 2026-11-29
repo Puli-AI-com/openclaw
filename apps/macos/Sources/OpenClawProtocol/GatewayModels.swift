@@ -1436,6 +1436,20 @@ public struct SessionsStopParams: Codable, Sendable {
     }
 }
 
+public struct SessionsStatusParams: Codable, Sendable {
+    public let key: String
+
+    public init(
+        key: String)
+    {
+        self.key = key
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case key
+    }
+}
+
 public struct SessionsDeleteParams: Codable, Sendable {
     public let key: String
     public let deletetranscript: Bool?

@@ -5,6 +5,7 @@ import {
   listSubagentRunsForController,
   markSubagentRunTerminated,
 } from "../../agents/subagent-registry.js";
+import type { SubagentRunRecord } from "../../agents/subagent-registry.types.js";
 import {
   resolveInternalSessionKey,
   resolveMainSessionAlias,
@@ -214,30 +215,49 @@ function normalizeRequesterSessionKey(
   return resolveInternalSessionKey({ key: cleaned, alias, mainKey });
 }
 
-export function stopSubagentsForRequester(params: {
-  cfg: OpenClawConfig;
-  requesterSessionKey?: string;
-}): { stopped: number; childKeys: string[] } {
-  const requesterKey = normalizeRequesterSessionKey(params.cfg, params.requesterSessionKey);
+/**
+ * Every sub-agent run under a requester, its children and then theirs, in the order a stop visits them.
+ * The one place that finds what belongs to a session below it: `stopSubagentsForRequester` stops these
+ * runs, and `sessions.status` reports the ones still running. Reads only.
+ */
+export function listSubagentRunsUnder(
+  cfg: OpenClawConfig,
+  requesterSessionKey: string | undefined,
+): SubagentRunRecord[] {
+  const requesterKey = normalizeRequesterSessionKey(cfg, requesterSessionKey);
   if (!requesterKey) {
-    return { stopped: 0, childKeys: [] };
+    return [];
   }
-  const runs = listSubagentRunsForController(requesterKey);
-  if (runs.length === 0) {
-    return { stopped: 0, childKeys: [] };
-  }
-
-  const storeCache = new Map<string, Record<string, SessionEntry>>();
   const seenChildKeys = new Set<string>();
-  const childKeys: string[] = [];
-  let stopped = 0;
-
-  for (const run of runs) {
+  const found: SubagentRunRecord[] = [];
+  for (const run of listSubagentRunsForController(requesterKey)) {
     const childKey = run.childSessionKey?.trim();
     if (!childKey || seenChildKeys.has(childKey)) {
       continue;
     }
     seenChildKeys.add(childKey);
+    // Cascade: the sub-sub-agents spawned by this child come right after it.
+    found.push(run, ...listSubagentRunsUnder(cfg, childKey));
+  }
+  return found;
+}
+
+export function stopSubagentsForRequester(params: {
+  cfg: OpenClawConfig;
+  requesterSessionKey?: string;
+}): { stopped: number; childKeys: string[] } {
+  const requesterKey = normalizeRequesterSessionKey(params.cfg, params.requesterSessionKey);
+  const runs = listSubagentRunsUnder(params.cfg, params.requesterSessionKey);
+  if (!requesterKey || runs.length === 0) {
+    return { stopped: 0, childKeys: [] };
+  }
+
+  const storeCache = new Map<string, Record<string, SessionEntry>>();
+  const childKeys: string[] = [];
+  let stopped = 0;
+
+  for (const run of runs) {
+    const childKey = run.childSessionKey.trim();
     childKeys.push(childKey);
 
     if (!run.endedAt) {
@@ -263,14 +283,6 @@ export function stopSubagentsForRequester(params: {
         stopped += 1;
       }
     }
-
-    // Cascade: also stop any sub-sub-agents spawned by this child.
-    const cascadeResult = stopSubagentsForRequester({
-      cfg: params.cfg,
-      requesterSessionKey: childKey,
-    });
-    stopped += cascadeResult.stopped;
-    childKeys.push(...cascadeResult.childKeys);
   }
 
   if (stopped > 0) {
