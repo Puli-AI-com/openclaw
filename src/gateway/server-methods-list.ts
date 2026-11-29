@@ -55,6 +55,7 @@ const BASE_METHODS = [
   "secrets.resolve",
   "sessions.list",
   "sessions.preview",
+  "sessions.status",
   "sessions.patch",
   "sessions.reset",
   "sessions.stop",

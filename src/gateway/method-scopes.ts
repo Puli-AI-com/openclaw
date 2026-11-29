@@ -68,6 +68,7 @@ const METHOD_SCOPE_GROUPS: Record<OperatorScope, readonly string[]> = {
     "sessions.list",
     "sessions.get",
     "sessions.preview",
+    "sessions.status",
     "sessions.resolve",
     "sessions.usage",
     "sessions.usage.timeseries",

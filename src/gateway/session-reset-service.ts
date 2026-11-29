@@ -23,6 +23,7 @@ import {
   parseAgentSessionKey,
 } from "../routing/session-key.js";
 import { ErrorCodes, errorShape } from "./protocol/index.js";
+import { findSessionRuntime } from "./session-runtime.js";
 import {
   archiveSessionTranscripts,
   loadSessionEntry,
@@ -146,13 +147,9 @@ export async function ensureSessionRuntimeCleanup(params: {
     });
   };
 
-  const queueKeys = new Set<string>(params.target.storeKeys);
-  queueKeys.add(params.target.canonicalKey);
-  if (params.sessionId) {
-    queueKeys.add(params.sessionId);
-  }
-  clearSessionQueues([...queueKeys]);
-  const { childKeys } = stopSubagentsForRequester({
+  const { queueKeys, childKeys } = findSessionRuntime(params);
+  clearSessionQueues(queueKeys);
+  stopSubagentsForRequester({
     cfg: params.cfg,
     requesterSessionKey: params.target.canonicalKey,
   });

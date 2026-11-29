@@ -745,6 +745,117 @@ describe("sessions.stop", () => {
     await waitForMainEvents(1);
   });
 
+  describe("sessions.status", () => {
+    const status = async (id: string) =>
+      (await rpc("sessions.status", { key: storeKey(id) })).payload;
+
+    it("reports what a stop would act on, kills nothing, and reports nothing after the stop", async () => {
+      const id = "run-status-two-level";
+      model.script = (call) => {
+        switch (call.marker) {
+          case "MARK-st-hook":
+            return call.toolResults === 0 ? execTool("sleep 7020") : { kind: "hold" };
+          case "MARK-st-lead":
+            return call.toolResults === 0 ? execTool("sleep 7021") : { kind: "hold" };
+          case "MARK-st-inner":
+            return call.toolResults === 0 ? execTool("sleep 7024") : { kind: "hold" };
+          default:
+            return { kind: "hold" };
+        }
+      };
+      await postRampupHook(id, "MARK-st-hook go");
+      const lead = await startSubagent({
+        agentId: HOOK_AGENT,
+        controllerKey: storeKey(id),
+        id: "st-lead",
+        marker: "MARK-st-lead",
+      });
+      const inner = await startSubagent({
+        agentId: HOOK_AGENT,
+        controllerKey: lead.childKey,
+        id: "st-inner",
+        marker: "MARK-st-inner",
+      });
+      await waitFor(
+        "every process",
+        () =>
+          pidsWith("sleep 7020").length > 0 &&
+          pidsWith("sleep 7021").length > 0 &&
+          pidsWith("sleep 7024").length > 0,
+      );
+
+      expect(await status(id)).toMatchObject({
+        ok: true,
+        key: storeKey(id),
+        running: true,
+        processes: 3,
+        subagents: [lead.childKey, inner.childKey],
+      });
+      // A status call is a read: every process and run is still there.
+      expect(pidsWith("sleep 7020").length).toBeGreaterThan(0);
+      expect(pidsWith("sleep 7021").length).toBeGreaterThan(0);
+      expect(pidsWith("sleep 7024").length).toBeGreaterThan(0);
+      expect(mainEvents()).toEqual([]);
+
+      await rpc("sessions.stop", { key: storeKey(id) });
+      await lead.done;
+      await inner.done;
+      await waitForMainEvents(1);
+      expect(await status(id)).toMatchObject({
+        running: false,
+        hook: false,
+        run: false,
+        subagents: [],
+        processes: 0,
+      });
+    });
+
+    it("counts the backgrounded exec of a subagent whose turn has ended", async () => {
+      const id = "run-status-ended-sub";
+      model.script = (call) => {
+        if (call.marker === "MARK-st-ended-sub") {
+          return call.toolResults === 0 ? execTool("sleep 7022") : { kind: "text", text: "done" };
+        }
+        return { kind: "hold" };
+      };
+      await postRampupHook(id, "MARK-st-ended-hook go");
+      const sub = await startSubagent({
+        agentId: HOOK_AGENT,
+        controllerKey: storeKey(id),
+        id: "st-ended",
+        marker: "MARK-st-ended-sub",
+      });
+      await sub.done;
+      sub.markEnded();
+
+      expect(await status(id)).toMatchObject({ running: true, subagents: [] });
+      expect((await status(id))?.processes).toBeGreaterThanOrEqual(1);
+      await rpc("sessions.stop", { key: storeKey(id) });
+      await waitForMainEvents(1);
+    });
+
+    it("does not count another session's processes, and answers not running for an unknown key", async () => {
+      model.script = (call) =>
+        call.marker === "MARK-st-a" && call.toolResults === 0
+          ? execTool("sleep 7023")
+          : { kind: "hold" };
+      await postRampupHook("run-status-a", "MARK-st-a go");
+      await waitFor("the exec", () => pidsWith("sleep 7023").length > 0);
+
+      expect(await status("run-status-a")).toMatchObject({ running: true });
+      expect(await status("run-status-b")).toMatchObject({
+        ok: true,
+        running: false,
+        subagents: [],
+        processes: 0,
+      });
+      expect(await status("never-existed")).toMatchObject({ running: false, processes: 0 });
+      expect(sessionStore(HOOK_AGENT)[storeKey("never-existed")]).toBeUndefined();
+      await rpc("sessions.stop", { key: storeKey("run-status-a") });
+      await waitForMainEvents(1);
+    });
+  });
+
   describe("stop marks", () => {
     it("stops a hook that waits behind another hook, and the other hook keeps running", async () => {
       mod.setCommandLaneConcurrency("nested", 1);
