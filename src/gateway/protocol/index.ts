@@ -198,6 +198,10 @@ import {
   SessionsPreviewParamsSchema,
   type SessionsResetParams,
   SessionsResetParamsSchema,
+  type SessionsStopParams,
+  SessionsStopParamsSchema,
+  type SessionsStatusParams,
+  SessionsStatusParamsSchema,
   type SessionsResolveParams,
   SessionsResolveParamsSchema,
   type SessionsUsageParams,
@@ -328,6 +332,10 @@ export const validateSessionsPatchParams =
   ajv.compile<SessionsPatchParams>(SessionsPatchParamsSchema);
 export const validateSessionsResetParams =
   ajv.compile<SessionsResetParams>(SessionsResetParamsSchema);
+export const validateSessionsStopParams = ajv.compile<SessionsStopParams>(SessionsStopParamsSchema);
+export const validateSessionsStatusParams = ajv.compile<SessionsStatusParams>(
+  SessionsStatusParamsSchema,
+);
 export const validateSessionsDeleteParams = ajv.compile<SessionsDeleteParams>(
   SessionsDeleteParamsSchema,
 );
@@ -494,6 +502,8 @@ export {
   SessionsPreviewParamsSchema,
   SessionsPatchParamsSchema,
   SessionsResetParamsSchema,
+  SessionsStopParamsSchema,
+  SessionsStatusParamsSchema,
   SessionsDeleteParamsSchema,
   SessionsCompactParamsSchema,
   SessionsUsageParamsSchema,
@@ -649,6 +659,8 @@ export type {
   SessionsPatchParams,
   SessionsPatchResult,
   SessionsResetParams,
+  SessionsStopParams,
+  SessionsStatusParams,
   SessionsDeleteParams,
   SessionsCompactParams,
   SessionsUsageParams,

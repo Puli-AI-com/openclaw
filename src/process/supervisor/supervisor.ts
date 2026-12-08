@@ -58,6 +58,16 @@ export function createProcessSupervisor(): ProcessSupervisor {
     }
   };
 
+  const countScope = (scopeKey: string) => {
+    let count = 0;
+    for (const run of active.values()) {
+      if (scopeKey.trim() && run.scopeKey === scopeKey) {
+        count += 1;
+      }
+    }
+    return count;
+  };
+
   const spawn = async (input: SpawnInput): Promise<ManagedRun> => {
     const runId = input.runId?.trim() || crypto.randomUUID();
     if (input.replaceExistingScope && input.scopeKey?.trim()) {
@@ -273,6 +283,7 @@ export function createProcessSupervisor(): ProcessSupervisor {
     spawn,
     cancel,
     cancelScope,
+    countScope,
     reconcileOrphans: async () => {
       // Deliberate no-op: this supervisor uses in-memory ownership only.
       // Active runs are not recovered after process restart in the current model.
