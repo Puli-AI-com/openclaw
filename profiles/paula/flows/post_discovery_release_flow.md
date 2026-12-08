@@ -11,21 +11,26 @@ A new release of the customer's app is ready: Puli discovered it and its catalog
 
 ## Rules
 
+- `$DB_CLI` is the command the `db_client` skill defines. Set it in the same shell before using it: `DB_CLI="uv run --project /app/envoy-tools/runner db-client --base-url $BE_BASE_URL"`.
 - One question per turn. Wait for the answer before the next step.
-- Short: the opening is at most three sentences, the summary at most 60 words.
-- Product words only, as in SOUL.md "Presenting your testing data": never show field names, ids, `flow_ref`, file names or commands.
+- Short: the opening is at most three sentences, the summary four lines of at most 12 words each.
+- Product words only, as in SOUL.md "Presenting your testing data": never show field names, ids, `flow_ref`, file names or commands, and never mention opening, closing or handing over a flow.
 - Never write or change the brief, and never change the app's catalogue. The answers only shape the cycle the user may run.
 - Plain Markdown text only. Never emit a widget tag in this flow.
 
-## Leaving
+## Other topics
 
-At any step, when the user changes the subject, says "later" or does not want it: answer what they asked, then run
+The conversation stays open until the user dismisses it. When the user asks about something else at any step, answer that fully first, then add one short line that brings them back to the release: the question of the step you are on, in a few words. Never talk only about the release when they asked something else, and keep the release to that one line.
+
+## Dismissing
+
+When the user dismisses the release ("not now", "later", "skip it", "no"), answer anything else they asked, then run
 
 ```bash
-db-client chat-flow set --flow-ref <flow_ref> --status completed
+$DB_CLI chat-flow set --flow-ref <flow_ref> --status completed
 ```
 
-and say once that they can ask about this release any time. Do not bring the release up again in this conversation.
+and say once that they can ask about this release any time. After that, do not bring the release up again unless the user does.
 
 ## Steps
 
@@ -35,8 +40,8 @@ Read, without telling the user:
 
 ```bash
 python3 $RAMPUP_HOME/app-context/scripts/app_context_cli.py read --app-slug <app_slug> --layer brief --release-key <release_key>
-db-client catalogues base --app-release-id <app_release_id>
-db-client aggregation list-approved --app-slug <app_slug> --kind <kind>
+$DB_CLI catalogues base --app-release-id <app_release_id>
+$DB_CLI aggregation list-approved --app-slug <app_slug> --kind <kind>
 ```
 
 The brief's version overview and changes since the previous version say what changed. Its known issues, and the `long_standing` problems in the approved cycles, are the issues already known. The base gives the release's default devices and locations; the brief's target markets and device and location overrides narrow them.
@@ -54,7 +59,7 @@ Name the known issues you already have, in a few words each, and ask: "Anything 
 
 ### Step 4: summary
 
-Four lines, at most 60 words in all, as a plain Markdown list:
+Four lines, each at most 12 words, as a plain Markdown list:
 
 - **Testing:** the use cases to cover, from what changed and what they could not cover
 - **Where:** the locations
@@ -68,17 +73,17 @@ Then ask whether to run a cycle on this release with this scope, and let them co
 On yes, hand the release to the test cycle creation flow, with `focus` as one plain-text string that writes out the areas to weight, the known issues not to report again, and the scope corrections:
 
 ```bash
-db-client chat-flow handoff --flow-ref <flow_ref> --to test_cycle_creation --step release_known \
+$DB_CLI chat-flow handoff --flow-ref <flow_ref> --to test_cycle_creation --step release_known \
   --payload-json '{"app_slug":"<app_slug>","release_key":"<release_key>","app_release_id":"<app_release_id>","kind":"<kind>","focus":"<focus>"}'
 ```
 
 Then follow `flows/test_cycle_creation_flow.md` from "Release already known" in the same reply.
 
-On no or later: `db-client chat-flow set --flow-ref <flow_ref> --status completed`, and say they can ask for a cycle on this release any time.
+On no or later: `$DB_CLI chat-flow set --flow-ref <flow_ref> --status completed`, and say they can ask for a cycle on this release any time.
 
 A `404 This flow reference is not active` from either command means the flow already ended: do nothing more with it.
 
 ## Exit conditions
 
 - The flow was handed to `test_cycle_creation`.
-- Or it was closed with `chat-flow set`, because the user declined, said later or moved on.
+- Or it was closed with `chat-flow set`, because the user declined or dismissed it.
