@@ -3,7 +3,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { addTenantSkillsDir, createOpenClawRuntimeConfig } from "./reconcile-openclaw-config.mjs";
+import {
+  addTenantSkillsDir,
+  createOpenClawRuntimeConfig,
+  setDefaultAgentWorkspace,
+} from "./reconcile-openclaw-config.mjs";
 
 const requiredHooks = {
   enabled: true,
@@ -335,4 +339,31 @@ void test("does not duplicate the tenant folder on a second run", async () => {
   const twice = await addTenantSkillsDir(once, env, fileSystem);
 
   assert.deepEqual(twice.skills.load.extraDirs, [sharedSkillsDir, folder]);
+});
+
+void test("runs the default agent in the state workspace the entrypoint seeds", async (t) => {
+  const paths = await fixture(t, {
+    overrides: JSON.stringify({ agents: { defaults: { workspace: "/tenant/elsewhere" } } }),
+  });
+
+  await createOpenClawRuntimeConfig(paths);
+  const runtime = JSON.parse(await fs.readFile(paths.runtimeConfigPath, "utf8"));
+
+  assert.equal(
+    runtime.agents.defaults.workspace,
+    path.join(paths.env.OPENCLAW_STATE_DIR, "workspace"),
+  );
+  assert.equal(runtime.agents.defaults.model.primary, "litellm/claude-sonnet-4-6");
+  assert.deepEqual(runtime.agents.list, [{ id: "paula", default: true }]);
+});
+
+void test("the default agent workspace follows the state dir", () => {
+  const config = setDefaultAgentWorkspace(
+    { agents: { defaults: { heartbeat: { every: "0m" } } } },
+    "/var/lib/puli/openclaw-state",
+  );
+  assert.deepEqual(config.agents.defaults, {
+    heartbeat: { every: "0m" },
+    workspace: "/var/lib/puli/openclaw-state/workspace",
+  });
 });

@@ -50,6 +50,21 @@ export async function addTenantSkillsDir(
   };
 }
 
+// The entrypoint seeds the default agent's profile (AGENTS.md, SOUL.md, TOOLS.md, flows/) into
+// "$OPENCLAW_STATE_DIR/workspace". Without agents.defaults.workspace, OpenClaw runs the default
+// agent in "$HOME/.openclaw/workspace" instead, which on ECS is an empty folder in the container,
+// so the agent would never see its profile. Image-owned: tenant overrides cannot move it.
+export function setDefaultAgentWorkspace(config, stateDir) {
+  const workspace = path.join(stateDir, "workspace");
+  return {
+    ...config,
+    agents: {
+      ...config.agents,
+      defaults: { ...config.agents?.defaults, workspace },
+    },
+  };
+}
+
 export async function createOpenClawRuntimeConfig({
   tenantOverridesPath,
   runtimeConfigPath,
@@ -82,7 +97,7 @@ export async function createOpenClawRuntimeConfig({
     const defaults = parseConfigObject(defaultBytes.toString("utf8"), "default OpenClaw config");
     const overrides = parseConfigObject(overrideBytes.toString("utf8"), "tenant overrides");
     const runtimeConfig = await addTenantSkillsDir(
-      buildEffectiveConfig(defaults, overrides),
+      setDefaultAgentWorkspace(buildEffectiveConfig(defaults, overrides), resolvedPaths.stateDir),
       env,
       fileSystem,
     );
