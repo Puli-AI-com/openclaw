@@ -5,6 +5,7 @@ import path from "node:path";
 import test from "node:test";
 import {
   addTenantSkillsDir,
+  applyPaulaSkillList,
   createOpenClawRuntimeConfig,
   setDefaultAgentWorkspace,
 } from "./reconcile-openclaw-config.mjs";
@@ -30,10 +31,17 @@ const defaultsObject = {
       model: { primary: "litellm/claude-sonnet-4-6" },
       heartbeat: { every: "0m" },
     },
-    list: [{ id: "paula", default: true }],
+    list: [
+      { id: "paula", default: true },
+      { id: "discovery-executor", skills: [] },
+    ],
   },
   skills: { load: { extraDirs: ["/app/envoy-tools/skills"] } },
 };
+const expectedAgents = [
+  { id: "paula", default: true, skills: ["app-context", "test-cycle"] },
+  { id: "discovery-executor", skills: [] },
+];
 const defaults = `${JSON.stringify(defaultsObject)}\n`;
 
 async function fixture(t, { overrides = "{}\n", defaultContents = defaults, runtime } = {}) {
@@ -46,6 +54,8 @@ async function fixture(t, { overrides = "{}\n", defaultContents = defaults, runt
   await fs.mkdir(stateDir, { recursive: true });
   await fs.writeFile(tenantOverridesPath, overrides);
   await fs.writeFile(defaultConfigPath, defaultContents);
+  const paulaSkillsPath = path.join(directory, "paula-skills.txt");
+  await fs.writeFile(paulaSkillsPath, "# Paula's skills\napp-context\ntest-cycle\n");
   if (runtime !== undefined) {
     await fs.mkdir(path.dirname(runtimeConfigPath), { recursive: true });
     await fs.writeFile(runtimeConfigPath, runtime);
@@ -55,7 +65,9 @@ async function fixture(t, { overrides = "{}\n", defaultContents = defaults, runt
     runtimeConfigPath,
     defaultConfigPath,
     directory,
+    paulaSkillsPath,
     env: {
+      PULI_PAULA_SKILLS_PATH: paulaSkillsPath,
       OPENCLAW_STATE_DIR: stateDir,
       OPENCLAW_PERSIST_CONFIG_PATH: tenantOverridesPath,
       OPENCLAW_RUNTIME_CONFIG_PATH: runtimeConfigPath,
@@ -91,7 +103,7 @@ void test("compiles defaults and explicit tenant overrides into a complete confi
   assert.equal(result.status, "effective-config-created");
   assert.equal(runtime.channels.telegram.groupPolicy, "allowlist");
   assert.equal(runtime.agents.defaults.model.primary, "tenant/model");
-  assert.deepEqual(runtime.agents.list, [{ id: "paula", default: true }]);
+  assert.deepEqual(runtime.agents.list, expectedAgents);
   assert.deepEqual(runtime.hooks, requiredHooks);
   assert.equal(await fs.readFile(paths.tenantOverridesPath, "utf8"), overrides);
   assert.deepEqual(await runtimeArtifacts(paths.runtimeConfigPath), ["openclaw.json"]);
@@ -123,7 +135,7 @@ void test("protected tenant paths cannot override image-owned structure", async 
 
   assert.equal(runtime.hooks.enabled, true);
   assert.deepEqual(runtime.hooks.allowedAgentIds, ["paula"]);
-  assert.deepEqual(runtime.agents.list, [{ id: "paula", default: true }]);
+  assert.deepEqual(runtime.agents.list, expectedAgents);
   assert.deepEqual(runtime.skills.load.extraDirs, ["/app/envoy-tools/skills"]);
   assert.equal(runtime.agents.defaults.heartbeat.every, "0m");
   assert.equal(runtime.gateway.heartbeat, undefined);
@@ -146,7 +158,7 @@ void test("materializes a rollback-compatible legacy config when configured", as
   const compatibility = JSON.parse(await fs.readFile(compatibilityConfigPath, "utf8"));
   assert.deepEqual(compatibility, runtime);
   assert.equal(compatibility.channels.telegram.groupPolicy, "allowlist");
-  assert.deepEqual(compatibility.agents.list, [{ id: "paula", default: true }]);
+  assert.deepEqual(compatibility.agents.list, expectedAgents);
 });
 
 void test("malformed overrides fail without replacing the previous runtime config", async (t) => {
@@ -341,6 +353,117 @@ void test("does not duplicate the tenant folder on a second run", async () => {
   assert.deepEqual(twice.skills.load.extraDirs, [sharedSkillsDir, folder]);
 });
 
+function fakeListFile(contents) {
+  return {
+    readFile: async (target) => {
+      if (target !== "/skills/paula-skills.txt") {
+        throw Object.assign(new Error(`ENOENT: ${target}`), { code: "ENOENT" });
+      }
+      return Buffer.from(contents);
+    },
+  };
+}
+
+function agentsConfig() {
+  return {
+    agents: {
+      list: [
+        { id: "paula", default: true },
+        { id: "discovery-executor", skills: [] },
+      ],
+    },
+  };
+}
+
+const listPath = "/skills/paula-skills.txt";
+
+void test("sets the listed skills on Paula only", async () => {
+  const input = agentsConfig();
+  const config = await applyPaulaSkillList(
+    input,
+    {},
+    fakeListFile("app-context\ntest-cycle\n"),
+    listPath,
+  );
+
+  assert.deepEqual(config.agents.list, [
+    { id: "paula", default: true, skills: ["app-context", "test-cycle"] },
+    { id: "discovery-executor", skills: [] },
+  ]);
+  assert.equal(input.agents.list[0].skills, undefined);
+});
+
+void test("skill list ignores comments and blank lines, trims, and drops duplicates in order", async () => {
+  const contents = "# header\n\n  b  \n# a: not a skill\na\r\nb\n   \n";
+  const config = await applyPaulaSkillList(agentsConfig(), {}, fakeListFile(contents), listPath);
+
+  assert.deepEqual(config.agents.list[0].skills, ["b", "a"]);
+});
+
+void test("skill list drops a trailing comment after a name", async () => {
+  const contents =
+    "jira  # tickets for the team\n#only a comment\ntest-cycle#no space\n  # indented\n";
+  const config = await applyPaulaSkillList(agentsConfig(), {}, fakeListFile(contents), listPath);
+
+  assert.deepEqual(config.agents.list[0].skills, ["jira", "test-cycle"]);
+});
+
+void test("reads the list path from PULI_PAULA_SKILLS_PATH", async () => {
+  const config = await applyPaulaSkillList(
+    agentsConfig(),
+    { PULI_PAULA_SKILLS_PATH: listPath },
+    fakeListFile("jira\n"),
+  );
+
+  assert.deepEqual(config.agents.list[0].skills, ["jira"]);
+});
+
+void test("a missing skill list is an error, not an offer of every skill", async () => {
+  await assert.rejects(
+    applyPaulaSkillList(agentsConfig(), {}, fakeListFile("x\n"), "/skills/other.txt"),
+    /Paula skill list \/skills\/other.txt cannot be read/,
+  );
+});
+
+void test("an empty skill list is an error", async () => {
+  await assert.rejects(
+    applyPaulaSkillList(agentsConfig(), {}, fakeListFile("# only comments\n\n"), listPath),
+    /has no skill names/,
+  );
+});
+
+void test("a config with no paula agent is an error", async () => {
+  await assert.rejects(
+    applyPaulaSkillList({ agents: { list: [{ id: "other" }] } }, {}, fakeListFile("a\n"), listPath),
+    /no "paula" agent/,
+  );
+  await assert.rejects(
+    applyPaulaSkillList({}, {}, fakeListFile("a\n"), listPath),
+    /no "paula" agent/,
+  );
+});
+
+void test("the runtime config carries Paula's list and tenant overrides cannot change it", async (t) => {
+  const paths = await fixture(t, {
+    overrides: JSON.stringify({
+      agents: { list: [{ id: "paula", default: true, skills: ["puli-management"] }] },
+    }),
+  });
+
+  await createOpenClawRuntimeConfig(paths);
+  const runtime = JSON.parse(await fs.readFile(paths.runtimeConfigPath, "utf8"));
+
+  assert.deepEqual(runtime.agents.list, expectedAgents);
+});
+
+void test("startup fails and publishes nothing when the skill list is missing", async (t) => {
+  const paths = await fixture(t);
+  await fs.rm(paths.paulaSkillsPath);
+
+  await assert.rejects(createOpenClawRuntimeConfig(paths), /Paula skill list .* cannot be read/);
+  assert.deepEqual(await runtimeArtifacts(paths.runtimeConfigPath), []);
+});
+
 void test("runs the default agent in the state workspace the entrypoint seeds", async (t) => {
   const paths = await fixture(t, {
     overrides: JSON.stringify({ agents: { defaults: { workspace: "/tenant/elsewhere" } } }),
@@ -354,7 +477,7 @@ void test("runs the default agent in the state workspace the entrypoint seeds", 
     path.join(paths.env.OPENCLAW_STATE_DIR, "workspace"),
   );
   assert.equal(runtime.agents.defaults.model.primary, "litellm/claude-sonnet-4-6");
-  assert.deepEqual(runtime.agents.list, [{ id: "paula", default: true }]);
+  assert.deepEqual(runtime.agents.list, expectedAgents);
 });
 
 void test("the default agent workspace follows the state dir", () => {
