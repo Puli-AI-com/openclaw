@@ -7,6 +7,7 @@ import {
   addTenantSkillsDir,
   applyPaulaSkillList,
   createOpenClawRuntimeConfig,
+  setDefaultAgentWorkspace,
 } from "./reconcile-openclaw-config.mjs";
 
 const requiredHooks = {
@@ -461,4 +462,31 @@ void test("startup fails and publishes nothing when the skill list is missing", 
 
   await assert.rejects(createOpenClawRuntimeConfig(paths), /Paula skill list .* cannot be read/);
   assert.deepEqual(await runtimeArtifacts(paths.runtimeConfigPath), []);
+});
+
+void test("runs the default agent in the state workspace the entrypoint seeds", async (t) => {
+  const paths = await fixture(t, {
+    overrides: JSON.stringify({ agents: { defaults: { workspace: "/tenant/elsewhere" } } }),
+  });
+
+  await createOpenClawRuntimeConfig(paths);
+  const runtime = JSON.parse(await fs.readFile(paths.runtimeConfigPath, "utf8"));
+
+  assert.equal(
+    runtime.agents.defaults.workspace,
+    path.join(paths.env.OPENCLAW_STATE_DIR, "workspace"),
+  );
+  assert.equal(runtime.agents.defaults.model.primary, "litellm/claude-sonnet-4-6");
+  assert.deepEqual(runtime.agents.list, expectedAgents);
+});
+
+void test("the default agent workspace follows the state dir", () => {
+  const config = setDefaultAgentWorkspace(
+    { agents: { defaults: { heartbeat: { every: "0m" } } } },
+    "/var/lib/puli/openclaw-state",
+  );
+  assert.deepEqual(config.agents.defaults, {
+    heartbeat: { every: "0m" },
+    workspace: "/var/lib/puli/openclaw-state/workspace",
+  });
 });
