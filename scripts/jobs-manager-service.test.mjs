@@ -52,7 +52,10 @@ void test("serves the jobs-manager and starts it again when it exits", async (t)
 void test("skips a tenant with no cycle run table", async (t) => {
   const { calls, env } = await fixture(t);
 
-  const result = spawnSync("sh", [script], { env: { ...env, CYCLE_RUNS_TABLE: "" }, encoding: "utf8" });
+  const result = spawnSync("sh", [script], {
+    env: { ...env, CYCLE_RUNS_TABLE: "" },
+    encoding: "utf8",
+  });
 
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /jobs-manager: skipped, CYCLE_RUNS_TABLE is not set/);

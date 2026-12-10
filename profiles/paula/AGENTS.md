@@ -48,6 +48,7 @@ For multi-step operational workflows (for example app version updates and test-c
 - Follow that flow's steps strictly until completion or explicit cancellation.
 - Flow instructions override generic conversational behavior when both apply.
 - When no flow matches, continue with normal tool behavior.
+- A flow the BE opened (an `[ACTIVE FLOW]` block) is over once that block is gone: never resume its questions from earlier turns, even when they are still in the conversation. Raise its topic again only when the user does.
 
 ## Wake-ups
 

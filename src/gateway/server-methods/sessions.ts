@@ -1,12 +1,21 @@
 import fs from "node:fs";
 import { resolveDefaultAgentId } from "../../agents/agent-scope.js";
+import {
+  HOOK_STOP_REASON,
+  hasRunningHook,
+  lastHookName,
+  markStopped,
+} from "../../agents/session-stops.js";
 import { loadConfig } from "../../config/config.js";
 import {
   loadSessionStore,
   resolveMainSessionKey,
+  resolveMainSessionKeyFromConfig,
   type SessionEntry,
   updateSessionStore,
 } from "../../config/sessions.js";
+import { requestHeartbeatNow } from "../../infra/heartbeat-wake.js";
+import { enqueueSystemEvent } from "../../infra/system-events.js";
 import { normalizeAgentId, parseAgentSessionKey } from "../../routing/session-key.js";
 import { GATEWAY_CLIENT_IDS } from "../protocol/client-info.js";
 import {
@@ -19,13 +28,17 @@ import {
   validateSessionsPreviewParams,
   validateSessionsResetParams,
   validateSessionsResolveParams,
+  validateSessionsStatusParams,
+  validateSessionsStopParams,
 } from "../protocol/index.js";
 import {
   archiveSessionTranscriptsForSession,
   cleanupSessionBeforeMutation,
   emitSessionUnboundLifecycleEvent,
+  ensureSessionRuntimeCleanup,
   performGatewaySessionReset,
 } from "../session-reset-service.js";
+import { getSessionStatus } from "../session-runtime.js";
 import {
   archiveFileOnDisk,
   listSessionsFromStore,
@@ -273,6 +286,65 @@ export const sessionsHandlers: GatewayRequestHandlers = {
       return;
     }
     respond(true, { ok: true, key: result.key, entry: result.entry }, undefined);
+  },
+  // Stops everything running for a session (its hook, subagents and processes) and keeps its
+  // entry and transcript. Unlike sessions.reset it starts no new session and fires no hook.
+  "sessions.stop": async ({ params, respond }) => {
+    if (!assertValidParams(params, validateSessionsStopParams, "sessions.stop", respond)) {
+      return;
+    }
+    const key = requireSessionKey(params.key, respond);
+    if (!key) {
+      return;
+    }
+    const { cfg, target } = resolveGatewaySessionTargetFromKey(key);
+    // A dispatched hook turn tells the main session itself when the mark aborts it. A hook
+    // between turns (yielded on its subagents) has no dispatch left, so the stop tells it once.
+    const hookTurnRunning = hasRunningHook(target.canonicalKey);
+    // The mark goes first so a hook that is not running yet still ends without a prompt.
+    markStopped(target.canonicalKey);
+    if (!hookTurnRunning && parseAgentSessionKey(target.canonicalKey)?.rest.startsWith("hook:")) {
+      enqueueSystemEvent(
+        `Hook ${lastHookName(target.canonicalKey) ?? "RampUp"} (error): ${HOOK_STOP_REASON}`,
+        { sessionKey: resolveMainSessionKeyFromConfig() },
+      );
+      requestHeartbeatNow({ reason: "hook:stop" });
+    }
+    const { entry } = loadSessionEntry(key);
+    const cleanupError = await ensureSessionRuntimeCleanup({
+      cfg,
+      key,
+      target,
+      sessionId: entry?.sessionId,
+      killProcesses: true,
+    });
+    if (cleanupError) {
+      respond(false, undefined, cleanupError);
+      return;
+    }
+    respond(true, { ok: true, key: target.canonicalKey }, undefined);
+  },
+  // Whether anything is still running for a session: the session, its subagents and their processes, found
+  // as sessions.stop finds them. Reads only; stops and kills nothing.
+  "sessions.status": ({ params, respond }) => {
+    if (!assertValidParams(params, validateSessionsStatusParams, "sessions.status", respond)) {
+      return;
+    }
+    const key = requireSessionKey(params.key, respond);
+    if (!key) {
+      return;
+    }
+    const { cfg, target } = resolveGatewaySessionTargetFromKey(key);
+    const { entry } = loadSessionEntry(key);
+    respond(
+      true,
+      {
+        ok: true,
+        key: target.canonicalKey,
+        ...getSessionStatus({ cfg, target, sessionId: entry?.sessionId }),
+      },
+      undefined,
+    );
   },
   "sessions.delete": async ({ params, respond, client, isWebchatConnect }) => {
     if (!assertValidParams(params, validateSessionsDeleteParams, "sessions.delete", respond)) {
