@@ -399,6 +399,14 @@ void test("skill list ignores comments and blank lines, trims, and drops duplica
   assert.deepEqual(config.agents.list[0].skills, ["b", "a"]);
 });
 
+void test("skill list drops a trailing comment after a name", async () => {
+  const contents =
+    "jira  # tickets for the team\n#only a comment\ntest-cycle#no space\n  # indented\n";
+  const config = await applyPaulaSkillList(agentsConfig(), {}, fakeListFile(contents), listPath);
+
+  assert.deepEqual(config.agents.list[0].skills, ["jira", "test-cycle"]);
+});
+
 void test("reads the list path from PULI_PAULA_SKILLS_PATH", async () => {
   const config = await applyPaulaSkillList(
     agentsConfig(),

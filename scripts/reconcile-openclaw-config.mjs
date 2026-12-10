@@ -51,7 +51,7 @@ export async function addTenantSkillsDir(
   };
 }
 
-// Offer Paula only the skills named in paula-skills.txt: one name per line, `#` starts a comment.
+// Offer Paula only the skills named in paula-skills.txt: one name per line, `#` starts a comment (whole line or after a name).
 // The list ships in the same image as this code, so a missing or empty list is a broken build and
 // fails startup instead of offering her every skill.
 export async function applyPaulaSkillList(
@@ -72,8 +72,8 @@ export async function applyPaulaSkillList(
     ...new Set(
       contents
         .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line && !line.startsWith("#")),
+        .map((line) => line.split("#", 1)[0].trim())
+        .filter(Boolean),
     ),
   ];
   if (names.length === 0) {
